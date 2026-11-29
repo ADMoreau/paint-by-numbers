@@ -84,9 +84,12 @@ private fun App(store: ProjectStore) {
     val image by produceState<Bitmap?>(null, project.imageFile) {
         value = project.imageFile?.let { name -> withContext(Dispatchers.IO) { store.loadImage(name) } }
     }
-    val plan by produceState<Plan?>(null, project.planDir) {
-        value = project.planDir?.let { dir -> withContext(Dispatchers.IO) { runCatching { PlanStore.load(File(context.filesDir, dir)) }.getOrNull() } }
+    // the plan folder whose load has finished, and the plan read from it (null if it couldn't be read)
+    val planLoad by produceState<Pair<String, Plan?>?>(null, project.planDir) {
+        value = project.planDir?.let { dir -> dir to withContext(Dispatchers.IO) { runCatching { PlanStore.load(File(context.filesDir, dir)) }.getOrNull() } }
     }
+    val planLoaded = project.planDir == null || planLoad?.first == project.planDir
+    val plan = planLoad?.takeIf { it.first == project.planDir }?.second
     var canvases by remember { mutableStateOf(store.loadCanvases()) }
     var scanPolarity by remember { mutableStateOf<io.github.admoreau.paintbynumbers.tracking.XDetector.Polarity?>(null) }
     var imageSize by remember { mutableStateOf(store.imageSize(project.imageFile)) }
@@ -252,12 +255,15 @@ private fun App(store: ProjectStore) {
         )
         Screen.LAYERS -> {
             val p = plan
-            if (p != null && p.dir.name == project.planDir && p.layers.isNotEmpty()) {
+            if (p != null && p.layers.isNotEmpty()) {
                 LayersScreen(p, project.currentLayer, onLayer = { update(project.copy(currentLayer = it)) }, onBack = { screen = Screen.HOME })
-            } else if (project.planDir == null) {
-                LaunchedEffect(Unit) { screen = Screen.HOME }
+            } else if (planLoaded) {
+                LaunchedEffect(Unit) {
+                    if (project.planDir != null) message = "Couldn't read the plan's files; import it again."
+                    screen = Screen.HOME
+                }
             } else {
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) { Text("Loading the plan…") }
+                PlanLoading()
             }
         }
         Screen.PLAN -> PlanScreen(
@@ -286,7 +292,9 @@ private fun App(store: ProjectStore) {
             },
             onBack = { screen = Screen.HOME },
         )
-        Screen.PAINT -> PaintScreen(
+        // the paint screen sets up its layer view from the plan when it opens, so it waits for the plan
+        // (after Android closes the app in the background, it reopens here before the plan has loaded)
+        Screen.PAINT -> if (!planLoaded) PlanLoading() else PaintScreen(
             project = project,
             image = image,
             plan = plan,
@@ -306,4 +314,9 @@ private fun App(store: ProjectStore) {
             onBack = { screen = Screen.HOME },
         )
     }
+}
+
+@Composable
+private fun PlanLoading() {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) { Text("Loading the plan…") }
 }

@@ -166,6 +166,10 @@ class Locator(
     private val msize = DoubleArray(m) { marks[it].sizeMm }
     private val sizeTol = ln(1.6) // a detection may look up to 1.6x bigger or smaller than predicted
     var minCoverage = 0.4 // cold start: at least this share of the X's predicted in view must be found
+    // ...or, with this many X's matched, this lower share: X's get painted over as the painting goes on,
+    // and that many X's agreeing to within a pixel or so can't be chance
+    var strongMatches = 6
+    var minStrongCoverage = 0.2
     var maxColdUncertaintyMm = 10.0 // cold start: refuse locks shakier than this
     private val dirTol = Math.toRadians(dirTolDeg)
     private val f = cam.fx
@@ -225,6 +229,10 @@ class Locator(
         val d = p.project(mx[i], my[i] + 1, tmp3)
         return sqrt(abs((b[0] - ax) * (d[1] - ay) - (b[1] - ay) * (d[0] - ax)))
     }
+
+    /** Whether [found] matched X's are enough of the [predicted] in view for a cold start to trust. */
+    private fun covered(found: Int, predicted: Int): Boolean =
+        found >= minCoverage * predicted || (found >= strongMatches && found >= minStrongCoverage * predicted)
 
     private fun predictedInView(x: DoubleArray): Int {
         val p = PoseProjector(cam, x)
@@ -521,7 +529,7 @@ class Locator(
                 val sol = solve(x0, img, hyp.mapIx)
                 val out = refit(dets, sol.x, null, 0.0) ?: continue
                 if (cameraHeight(out.x) <= 0 || out.rmse > tolerancePx(out.x)) continue
-                if (out.matches.size < minCoverage * predictedInView(out.x)) continue // predicts X's where there are none
+                if (!covered(out.matches.size, predictedInView(out.x))) continue // predicts X's where there are none
                 val b = best
                 if (b == null || out.matches.size > b.n || (out.matches.size == b.n && out.rmse < b.rmse)) {
                     best = Candidate(out.matches.size, out.rmse, out.x, out.matches)
