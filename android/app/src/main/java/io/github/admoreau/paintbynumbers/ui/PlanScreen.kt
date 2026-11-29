@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -145,16 +146,33 @@ fun PlanScreen(
             Slider(
                 value = project.planLayers.toFloat(),
                 onValueChange = { onChange(project.copy(planLayers = it.roundToInt())) },
-                valueRange = 4f..20f,
-                steps = 15,
+                valueRange = MIN_LAYERS.toFloat()..MAX_LAYERS.toFloat(),
+                steps = MAX_LAYERS - MIN_LAYERS - 1,
             )
             Text("More layers match the image more closely but take longer to paint. Fewer are used if more wouldn't help.", style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Detail")
-                for ((size, label) in listOf(256 to "Quick", 512 to "Fine")) {
+        }
+
+        PlanCard("Smoothing: " + smoothingLabel(project.planSmoothing)) {
+            Slider(
+                value = project.planSmoothing.toFloat(),
+                onValueChange = { onChange(project.copy(planSmoothing = Math.round(it * 20) / 20.0)) }, // 5% steps
+                valueRange = 0f..1f,
+                steps = 19,
+            )
+            Text(
+                "How much each layer's areas are tidied into simple shapes. Less smoothing keeps more of the image's detail " +
+                    "and soft shading, but gives more and smaller patches to paint; off is closest in colour but speckled.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+
+        PlanCard("Detail") {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((size, label) in listOf(256 to "Quick", 512 to "Fine", 768 to "Finest")) {
                     FilterChip(selected = project.planSize == size, onClick = { onChange(project.copy(planSize = size)) }, label = { Text(label) })
                 }
             }
+            Text("Finer plans keep smaller details and take longer to make (Finest about twice as long as Fine).", style = MaterialTheme.typography.bodySmall)
         }
 
         PlanCard("Your paints (${owned.size} chosen)") {
@@ -205,4 +223,14 @@ private fun hexColor(hex: String): Color = runCatching { Color(android.graphics.
 private fun masstoneHex(p: Paint): String {
     val m = io.github.admoreau.paintbynumbers.planner.Km.masstone(p.K, p.S)
     return "#%06x".format(io.github.admoreau.paintbynumbers.planner.ColorMath.workingToArgb(m) and 0xFFFFFF)
+}
+
+private const val MIN_LAYERS = 4
+private const val MAX_LAYERS = 25
+
+/** "standard", "off" or a percentage of the standard smoothing. */
+private fun smoothingLabel(level: Double): String = when {
+    level >= 1.0 -> "standard"
+    level <= 0.0 -> "off"
+    else -> "${Math.round(level * 100)}% of standard"
 }

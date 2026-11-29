@@ -28,7 +28,21 @@ data class UniformConfig(
     val smooth: Double = 0.008, // region smoothing radius, fraction of the long side; 0 = off
     val edge: Double = 5.0, // ΔE: image colour changes bigger than this are edges regions may follow
     val minRegion: Double = 0.0003, // smallest patch or hole kept, fraction of the image area
-)
+) {
+    /**
+     * Region smoothing at [level] times the standard: 1 standard, 0.5 half, 0.25 quarter, 0 off.
+     * Less smoothing keeps more of the image's detail (and smaller patches), at the cost of more,
+     * smaller shapes to paint.
+     */
+    fun withSmoothing(level: Double): UniformConfig =
+        copy(smooth = SMOOTH * level, minRegion = MIN_REGION_FLOOR + (MIN_REGION - MIN_REGION_FLOOR) * level * level)
+
+    companion object {
+        const val SMOOTH = 0.008
+        const val MIN_REGION = 0.0003
+        const val MIN_REGION_FLOOR = 0.00005 // with smoothing off: still no single-pixel specks
+    }
+}
 
 /** The image to plan: Lab per pixel (3 per pixel, row-major) and a key per pixel equal for equal colours. */
 class Target(val w: Int, val h: Int, val lab: FloatArray, val colorKey: IntArray) {

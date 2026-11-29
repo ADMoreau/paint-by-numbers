@@ -202,7 +202,7 @@ private fun App(store: ProjectStore) {
             try {
                 val dir = withContext(Dispatchers.Default) {
                     PhonePlanner.run(
-                        source, PaintDb.select(paints, p.palette), p.backgroundHex, UniformConfig(layers = p.planLayers), context.filesDir, p.planSize,
+                        source, PaintDb.select(paints, p.palette), p.backgroundHex, UniformConfig(layers = p.planLayers).withSmoothing(p.planSmoothing), context.filesDir, p.planSize,
                         progress = { msg -> scope.launch { planning.log = planning.log + msg } },
                         cancelled = { planning.cancel },
                     )

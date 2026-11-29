@@ -86,6 +86,7 @@ data class Project(
     val backgroundHex: String = "#ffffff", // the canvas colour plans are made over
     val planLayers: Int = 14,
     val planSize: Int = 512, // planning resolution, longer side in px
+    val planSmoothing: Double = 1.0, // region smoothing, as a share of the standard (UniformConfig.withSmoothing)
     val canvasId: String? = null, // the saved canvas the maps and placements above belong to
 ) {
     /** The X-likeness cutoff in use: the user's setting, or what the scan learned. */
@@ -121,6 +122,7 @@ class ProjectStore(private val context: Context) {
                 backgroundHex = o.optString("background_hex", "#ffffff"),
                 planLayers = o.optInt("plan_layers", 14),
                 planSize = o.optInt("plan_size", 512),
+                planSmoothing = o.optDouble("plan_smoothing", 1.0),
                 canvasId = o.optString("canvas_id").ifEmpty { null },
             )
         } catch (e: Exception) {
@@ -159,6 +161,7 @@ class ProjectStore(private val context: Context) {
             .put("background_hex", p.backgroundHex)
             .put("plan_layers", p.planLayers)
             .put("plan_size", p.planSize)
+            .put("plan_smoothing", p.planSmoothing)
             .put("canvas_id", p.canvasId ?: "")
         p.placement?.let { o.put("placement", writePlacement(it)) }
         p.markerPlacement?.let { o.put("marker_placement", writePlacement(it)) }
