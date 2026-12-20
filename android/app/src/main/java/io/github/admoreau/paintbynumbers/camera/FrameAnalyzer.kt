@@ -37,13 +37,26 @@ class Frame(
 }
 
 /**
- * Development aid: creating `files/dump_request` in the app's storage (adb shell run-as ... touch)
- * makes the next frame be saved there as `frame_<n>.png`, the raw luminance the detector sees.
+ * Development aid, in the app's external files folder (`/sdcard/Android/data/<package>/files`, which
+ * adb can reach): creating `dump_request` there makes the next frame be saved as `frame_<n>.png`, the
+ * raw luminance the detector sees. While `snap_dump` exists, every snap saves its frame and what it
+ * started from and found (`snap_<time>.png` and `.json`), to build test cases from.
  */
 object FrameDump {
     @Volatile var dir: File? = null
     private var counter = 0
     private var checks = 0
+
+    fun snapDumping(): Boolean = dir?.let { File(it, "snap_dump").exists() } == true
+
+    /** Saves a snap's [gray] frame and [info] (JSON text) under one name; returns the name. */
+    fun saveSnap(gray: Mat, info: String): String? {
+        val d = dir ?: return null
+        val name = "snap_${System.currentTimeMillis()}"
+        Imgcodecs.imwrite(File(d, "$name.png").path, gray)
+        File(d, "$name.json").writeText(info)
+        return name
+    }
 
     fun maybeSave(gray: Mat) {
         val d = dir ?: return

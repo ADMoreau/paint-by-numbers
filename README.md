@@ -372,6 +372,20 @@ Why it's built this way:
 
 It was designed and tested in simulation in `prototypes/sketch_align/` (see its [README](prototypes/sketch_align/README.md)). On a real chalk sketch it landed within about 1–2 mm of the drawn lines.
 
+#### Once paint is on: snapping to the painting
+
+When a plan is open and you're on layer 2 or later, **Snap to drawing** matches the *painting so far* instead of pencil lines, which paint soon covers. It compares the camera's view with the plan's "after layer" picture for the layer before the one you're on (`align/PaintedAligner.kt`):
+
+1. **What should be painted by now.** The after-layer picture in grey, and a mask of where paint should be: thin lines dropped, gaps closed, and a margin of bare canvas round it. Everything outside the mask is ignored: empty canvas, the table, tape, paint pots, the X's.
+2. **Search.** The masked picture slides over a 256-pixel copy of the frame, at every size from 25% to 100% of the frame and at **any turn**, so the canvas can sit at any angle to the phone. Normalised correlation makes the exposure irrelevant.
+3. **Refine.** A robust Gauss-Newton fit of the frame's brightness to `a × picture + b`. It fits position, size and turn first, then shear, then perspective, coarse to fine in frame pixels. Unpainted patches, glare and stray hands count less. With under half the picture in view (close up), perspective is left as it was, because a small patch can't pin it down.
+
+If the image is already roughly in place (snapped before, or moved by hand), that placement is refined first. If it fits well, that's the answer, in well under a second; otherwise the full search runs (a few seconds). The result is checked by its correlation with the picture: about 0.8 when right, under 0.7 when lost. Below 0.5 it reports that it couldn't find the painting.
+
+On a real frame of a half-painted canvas, it found the image with no help, from any of 8 rough starts (up to 100 px, 15% and 8° off), and the Kotlin port lands on exactly the prototype's answer. Close up, it is only as exact as the painting follows the plan. The first snap works best with most of the painted area in view.
+
+The method was worked out in `prototypes/sketch_align/salign/painted.py`. `export_painted_case.py` writes a case (a frame the app saved, the after-layer picture, and the prototype's answers) for the app's `PaintedAlignTest`. For new cases, create an empty file named `snap_dump` in the app's external files folder (`/sdcard/Android/data/io.github.admoreau.paintbynumbers/files/`): while it's there, every snap saves its frame and what it found next to it.
+
 The camera's lens details come from Android, so it works on any phone without calibration. Build it with JDK 17 and the Android SDK (platform 35):
 
 ```bash

@@ -111,6 +111,10 @@ Still to do:
 - **A full-resolution still** for very fine drawings.
 - **A way to tell when a snap is wrong.**
 
+## Painted canvases: `salign/painted.py`
+
+Once paint goes on, the sketch is covered, so the app's Snap matches the painting so far against the plan's after-layer picture instead: light and dark areas, not lines. A masked normalised-correlation search over every size and turn finds it, then a robust Gauss-Newton brightness fit refines it, from similarity to perspective. The root README describes it under "Once paint is on". There's no simulator for this one: it was built on real frames of a half-painted canvas, which stay out of git. `export_painted_case.py` writes a case for the app's `PaintedAlignTest`.
+
 ## What this doesn't tell us yet
 
 - **Real sketches.** Simulated sketches are not real ones. The simulator draws region outlines; real painters also draw form lines, shadow shapes, and notes to themselves, and leave out things the simulator keeps. The real test is a photo of an actual sketch.

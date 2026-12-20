@@ -70,11 +70,14 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import io.github.admoreau.paintbynumbers.align.EdgeModel
+import io.github.admoreau.paintbynumbers.align.PaintedAligner
+import io.github.admoreau.paintbynumbers.align.PaintedModel
 import io.github.admoreau.paintbynumbers.align.Lines
 import io.github.admoreau.paintbynumbers.align.SketchAligner
 import io.github.admoreau.paintbynumbers.camera.Finder
 import io.github.admoreau.paintbynumbers.camera.Frame
 import io.github.admoreau.paintbynumbers.camera.FrameAnalyzer
+import io.github.admoreau.paintbynumbers.camera.FrameDump
 import io.github.admoreau.paintbynumbers.plan.Plan
 import io.github.admoreau.paintbynumbers.plan.PlanThickness
 import io.github.admoreau.paintbynumbers.plan.RegionRenderer
@@ -290,6 +293,7 @@ fun PaintScreen(
     var opacity by remember { mutableFloatStateOf(0.6f) }
     var showMarks by remember { mutableStateOf(mode != TrackingMode.FREE) }
     var moving by remember { mutableStateOf(false) }
+    var tilting by remember { mutableStateOf(false) } // while moving an image held in the camera view: drag tilts it instead
     var tuning by remember { mutableStateOf(false) }
     var showLayers by remember { mutableStateOf(plan != null) }
     var hideUi by remember { mutableStateOf(false) } // just the camera and the image; a tap brings the controls back
@@ -381,6 +385,17 @@ fun PaintScreen(
     // the image as the aligner sees it (its edges, by direction): built on the first snap, kept for the next
     val edgeModel = remember(image) { lazy { image?.let { EdgeModel.fromBitmap(it) } } }
     DisposableEffect(edgeModel) { onDispose { if (edgeModel.isInitialized()) edgeModel.value?.release() } }
+    // once paint is on, the sketch is covered: snap to the painting so far, i.e. the plan's picture after the last layer
+    // before this one (built on the first snap on this layer)
+    val paintedStep = plan?.layers?.getOrNull(layerIndex - 1)?.stepFile?.let { plan.file(it) }?.takeIf { it.exists() }
+    val paintedModel = remember(plan, layerIndex) {
+        lazy {
+            val bmp = paintedStep?.let { BitmapFactory.decodeFile(it.path) } ?: return@lazy null
+            val bg = runCatching { Integer.parseInt(plan!!.backgroundHex.removePrefix("#"), 16) }.getOrDefault(0xFFFFFF)
+            PaintedModel.fromBitmap(bmp, bg)
+        }
+    }
+    DisposableEffect(paintedModel) { onDispose { if (paintedModel.isInitialized()) paintedModel.value?.release() } }
 
     /** Find the image in the camera's view of the drawing, and hold it there. */
     fun snapToDrawing() {
@@ -396,8 +411,9 @@ fun PaintScreen(
         }
         val upAngle = -atan2(bv[3], bv[0]) // the image upright on screen, as a turn in the camera frame
         val light = project.polarity == XDetector.Polarity.LIGHT
+        val onPainting = paintedStep != null
         snapping = true
-        snapNote = "Looking for your drawing… keep hands out of view."
+        snapNote = "Looking for your ${if (onPainting) "painting" else "drawing"}… keep hands out of view."
         scope.launch {
             val frame = CompletableDeferred<Mat>()
             analyzer.grab = { m -> if (!frame.complete(m)) m.release() }
@@ -409,8 +425,30 @@ fun PaintScreen(
                 snapNote = "The camera isn't running: try again."
                 return@launch
             }
+            val dumpLayer = layerIndex
+            var matchedPainting = false
             val found = withContext(Dispatchers.Default) {
+                var result: DoubleArray? = null
+                var score = Double.NaN
+                var second = Double.NaN
                 try {
+                    val pm = paintedModel.value?.takeIf { it.usable }
+                    if (pm != null) {
+                        matchedPainting = true
+                        // the plan's pictures are smaller than the image: picture px <-> image px
+                        val sx = pm.width.toDouble() / img.width
+                        val sy = pm.height.toDouble() / img.height
+                        val toPicture = doubleArrayOf(sx, 0.0, 0.0, 0.0, sy, 0.0, 0.0, 0.0, 1.0)
+                        val start = drawn?.let { M3.mul(it, doubleArrayOf(1 / sx, 0.0, 0.0, 0.0, 1 / sy, 0.0, 0.0, 0.0, 1.0)) } // picture px -> buffer px
+                        val t0 = SystemClock.elapsedRealtime()
+                        val r = PaintedAligner.align(pm, gray, start) ?: return@withContext null
+                        Log.i("Snap", "painted: ${r.millis}, total ${SystemClock.elapsedRealtime() - t0} ms, ncc %.3f, search %.3f".format(r.ncc, r.coarse))
+                        score = r.ncc
+                        second = r.coarse
+                        if (r.ncc < PaintedAligner.FOUND) return@withContext null
+                        result = M3.mul(r.H, toPicture) // image px -> buffer px
+                        return@withContext result
+                    }
                     val model = edgeModel.value ?: return@withContext null
                     val f = model.f
                     val toModel = doubleArrayOf(f, 0.0, 0.5 * f - 0.5, 0.0, f, 0.5 * f - 0.5, 0.0, 0.0, 1.0) // image px -> model px
@@ -419,17 +457,33 @@ fun PaintScreen(
                     val lines = Lines.sketch(gray, light, SNAP_LINE_WIDTH_PX)
                     val r = SketchAligner.align(model, lines, gray.cols(), gray.rows(), start, upAngle) ?: return@withContext null
                     Log.i("Snap", "${lines.size} line points, ${r.millis}, total ${SystemClock.elapsedRealtime() - t0} ms, score %.3f, next %.3f".format(r.score, r.secondScore))
-                    M3.inv(r.G)?.let { M3.mul(it, toModel) } // image px -> buffer px
+                    score = r.score
+                    second = r.secondScore
+                    result = M3.inv(r.G)?.let { M3.mul(it, toModel) } // image px -> buffer px
+                    result
                 } catch (e: Exception) {
                     Log.w("Snap", "snap failed", e)
                     null
                 } finally {
+                    if (FrameDump.snapDumping()) runCatching {
+                        fun arr(a: DoubleArray?) = a?.let { org.json.JSONArray(it.toList()) } ?: org.json.JSONObject.NULL
+                        val info = org.json.JSONObject()
+                            .put("image_width", img.width).put("image_height", img.height)
+                            .put("start", arr(drawn)).put("found", arr(result)) // image px -> buffer px
+                            .put("score", if (score.isFinite()) score else org.json.JSONObject.NULL)
+                            .put("second", if (second.isFinite()) second else org.json.JSONObject.NULL)
+                            .put("buffer_to_view", arr(bv)).put("up_angle", upAngle).put("light", light)
+                            .put("layer", dumpLayer).put("plan", project.planName ?: org.json.JSONObject.NULL)
+                            .put("mode", if (matchedPainting) "painted" else "sketch").put("picture", paintedStep?.name ?: org.json.JSONObject.NULL)
+                        FrameDump.saveSnap(gray, info.toString(1))?.let { Log.i("Snap", "saved $it") }
+                    }
                     gray.release()
                 }
             }
             snapping = false
             if (found == null) {
-                snapNote = "Couldn't find your drawing. Check it's in view with nothing in front of it, and that Light/Dark lines matches it."
+                snapNote = if (matchedPainting) "Couldn't find your painting. Get most of the painted area in view, and check the layer shown is the one you're on."
+                else "Couldn't find your drawing. Check it's in view with nothing in front of it, and that Light/Dark lines matches it."
                 return@launch
             }
             undo = Triple(placement, lockedH, snapped)
@@ -444,7 +498,8 @@ fun PaintScreen(
                 M3.inv(g)?.let { gi -> fitPlacement(M3.mul(gi, M3.mul(matrixValues(b2vNow), found)), img.width, img.height) }
                     ?.let { placement = it; onPlacement(mode, it) }
             }
-            snapNote = "Snapped to your drawing. Not lined up? Tap Undo, or move the image closer and snap again."
+            snapNote = if (matchedPainting) "Matched to your painting so far. Not lined up? Tap Undo, or move the image closer by hand and snap again."
+            else "Snapped to your drawing. Not lined up? Tap Undo, or move the image closer and snap again."
         }
     }
 
@@ -458,6 +513,23 @@ fun PaintScreen(
         undo = null
         snapNote = null
     }
+    /**
+     * With no canvas tracked (X's or markers out of view), the image is held in the camera frame like a
+     * snap: put it mid-screen there so it can be moved by hand. Null without a camera frame yet.
+     */
+    fun heldOnScreen(): DoubleArray? {
+        val img = image ?: return null
+        val bv = current?.frame?.bufferToView?.let { matrixValues(it) } ?: return null
+        if (viewSize == IntSize.Zero) return null
+        val w = viewSize.width.toDouble()
+        val screen = doubleArrayOf(w, 0.0, 0.0, 0.0, w, 0.0, 0.0, 0.0, 1.0) // as in free mode
+        val half = 0.4 * w
+        val cx = viewSize.width / 2.0
+        val cy = viewSize.height / 2.0
+        val pl = Placement(cx / w, cy / w, 2 * half / w / img.width, 0.0)
+        return M3.inv(bv)?.let { M3.mul(it, M3.mul(screen, pl.matrix(img.width, img.height))) }
+    }
+
     LaunchedEffect(snapNote, snapping) {
         if (snapNote != null && !snapping) { delay(15000); snapNote = null; undo = null }
     }
@@ -473,6 +545,34 @@ fun PaintScreen(
         CameraView(analyzer, Modifier.fillMaxSize())
         val gestures = if (!moving) Modifier.pointerInput("tap") { detectTapGestures(onTap = { hideUi = !hideUi }) } else Modifier.pointerInput("move") {
             detectTransformGestures { centroid, pan, zoom, rotationDeg ->
+                val sn = snapped
+                if (sn != null) {
+                    // held in the camera frame (snapped, or no canvas tracked): move it on screen
+                    val bv = current?.frame?.bufferToView?.let { matrixValues(it) } ?: return@detectTransformGestures
+                    val vb = M3.inv(bv) ?: return@detectTransformGestures
+                    if (tilting) {
+                        // keystone about the screen centre: drag up and the top leans away, drag right and the right side does
+                        val w = viewSize.width.toDouble().coerceAtLeast(1.0)
+                        val kx = 0.8 * pan.x / (w * w)
+                        val ky = 0.8 * pan.y / (w * w)
+                        val cx = viewSize.width / 2.0
+                        val cy = viewSize.height / 2.0
+                        // T(c) [1 0 0; 0 1 0; kx ky 1] T(-c)
+                        val d = 1 - kx * cx - ky * cy
+                        val tilt = doubleArrayOf(1 + cx * kx, cx * ky, cx * d - cx, cy * kx, 1 + cy * ky, cy * d - cy, kx, ky, d)
+                        snapped = M3.mul(vb, M3.mul(tilt, M3.mul(bv, sn)))
+                        return@detectTransformGestures
+                    }
+                    val r = Math.toRadians(rotationDeg.toDouble())
+                    val c = cos(r) * zoom
+                    val s = sin(r) * zoom
+                    // p -> centroid + zoom R (p - (centroid - pan)), in view pixels
+                    val ox = (centroid.x - pan.x).toDouble()
+                    val oy = (centroid.y - pan.y).toDouble()
+                    val move = doubleArrayOf(c, -s, centroid.x - (c * ox - s * oy), s, c, centroid.y - (s * ox + c * oy), 0.0, 0.0, 1.0)
+                    snapped = M3.mul(vb, M3.mul(move, M3.mul(bv, sn)))
+                    return@detectTransformGestures
+                }
                 val g = anchorToView(current) ?: return@detectTransformGestures
                 val pl = placement ?: return@detectTransformGestures
                 val p0 = toPlace(g, centroid.x - pan.x, centroid.y - pan.y) ?: return@detectTransformGestures
@@ -542,7 +642,7 @@ fun PaintScreen(
                         FilterChip(selected = false, onClick = { hideControls() }, label = { Text("Hide") })
                     }
                     when {
-                        snapped != null -> Text("Snapped to your drawing and locked: keep the phone still. If it moves, tap Snap again.", color = Color(0xFF80D8FF))
+                        snapped != null -> Text("Held in the camera view: keep the phone still. If it moves, tap Snap to drawing again.", color = Color(0xFF80D8FF))
                         lockedH != null -> Text("View locked: keep the phone still. If it moves, tap Locked, then Lock view again.", color = Color(0xFF80D8FF))
                         else -> Text(pf?.anchor?.status ?: "Starting camera…", color = Color.White)
                     }
@@ -555,7 +655,11 @@ fun PaintScreen(
                     if (pf != null && mode != TrackingMode.FREE) {
                         Text("%.0f fps   detect %.0f ms   track %.0f ms".format(pf.frame.fps, pf.frame.detectMs, pf.trackMs), color = Color(0xFFBDBDBD))
                     }
-                    if (moving) Text("Drag to move, pinch to resize, twist to turn. Tap Move image again to lock it.", color = Color(0xFFFFD54F))
+                    if (moving) Text(
+                        if (tilting && snapped != null) "Drag to tilt: up leans the top away, right leans the right side away. Tap Tilt again to move."
+                        else "Drag to move, pinch to resize, twist to turn. Tap Move image again to lock it.",
+                        color = Color(0xFFFFD54F),
+                    )
                 }
                 if (tuning && mode == TrackingMode.X_MARKS) DetectorTuning(project.detector, project.minSlender, onDetector)
             }
@@ -624,13 +728,20 @@ fun PaintScreen(
                     )
                     FilterChip(selected = moving, enabled = image != null, onClick = {
                         moving = !moving
-                        if (moving) snapped = null // hand placement takes over (the snap already moved the placement there)
-                        if (!moving) placement?.let { onPlacement(mode, it) }
+                        if (moving) {
+                            // tracking the canvas: hand placement takes over (the snap already moved the placement there);
+                            // not tracking: keep the image held in the camera view (snapped, or mid-screen) and move that
+                            if (anchorToView(current) != null) snapped = null
+                            else if (snapped == null) snapped = heldOnScreen()
+                        }
+                        if (!moving) { tilting = false; placement?.let { onPlacement(mode, it) } }
                     }, label = { Text("Move image") })
+                    if (moving && snapped != null) FilterChip(selected = tilting, onClick = { tilting = !tilting }, label = { Text("Tilt") })
                     if (moving) {
                         OutlinedButton(onClick = {
                             val g = anchorToView(current)
-                            if (g != null && image != null) autoPlace(g, image)?.let { placement = it }
+                            if (snapped != null) heldOnScreen()?.let { snapped = it }
+                            else if (g != null && image != null) autoPlace(g, image)?.let { placement = it }
                         }) { Text("Center") }
                     }
                     if (plan != null) FilterChip(selected = showLayers, onClick = { showLayers = !showLayers }, label = { Text("Layers") })

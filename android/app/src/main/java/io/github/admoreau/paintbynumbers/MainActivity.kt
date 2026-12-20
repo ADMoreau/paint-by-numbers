@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         check(OpenCVLoader.initLocal()) { "OpenCV failed to load" }
         val store = ProjectStore(applicationContext)
-        FrameDump.dir = filesDir
+        FrameDump.dir = getExternalFilesDir(null) ?: filesDir // external: adb can reach it without run-as
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 Surface(Modifier.fillMaxSize()) { App(store) }
