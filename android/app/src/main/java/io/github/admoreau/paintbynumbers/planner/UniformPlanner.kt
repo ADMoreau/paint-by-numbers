@@ -16,19 +16,19 @@ import kotlin.math.sqrt
  *    then drop specks and fill pinholes.
  */
 data class UniformConfig(
-    val layers: Int = 8,
-    val weights: List<Double> = listOf(0.125, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0),
+    override val layers: Int = 8,
+    override val weights: List<Double> = listOf(0.125, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0),
     val maxPaints: Int? = null,
-    val nColors: Int = 64,
+    override val nColors: Int = 64,
     val seed: Int = 0,
-    val paintCost: Double = 0.1, // ΔE charged per coat
+    override val paintCost: Double = 0.1, // ΔE charged per coat
     val minGain: Double = 0.05, // RMS ΔE a layer must save to be added
     val improvePasses: Int = 2,
     val sweeps: Int = 10,
-    val smooth: Double = 0.008, // region smoothing radius, fraction of the long side; 0 = off
-    val edge: Double = 5.0, // ΔE: image colour changes bigger than this are edges regions may follow
-    val minRegion: Double = 0.0003, // smallest patch or hole kept, fraction of the image area
-) {
+    override val smooth: Double = 0.008, // region smoothing radius, fraction of the long side; 0 = off
+    override val edge: Double = 5.0, // ΔE: image colour changes bigger than this are edges regions may follow
+    override val minRegion: Double = 0.0003, // smallest patch or hole kept, fraction of the image area
+) : PlanSettings {
     /**
      * Region smoothing at [level] times the standard: 1 standard, 0.5 half, 0.25 quarter, 0 off.
      * Less smoothing keeps more of the image's detail (and smaller patches), at the cost of more,
@@ -84,8 +84,10 @@ class UniformPlan(
     val baselineError: Double, // RMS over the colours, bare background
     val clusterCount: Int,
     val rounds: List<Round>,
+    val parents: List<Int>? = null, // holistic plans (TreePlanner): per layer, the layer it lies inside, or -1 (the canvas)
 ) {
-    class Round(val paint: String, val coats: Double, val position: Int, val rmsError: Double)
+    /** A layer added while choosing: at [position] in the stack; for holistic plans, inside layer [parent] (-1: the canvas). */
+    class Round(val paint: String, val coats: Double, val position: Int, val rmsError: Double, val parent: Int? = null)
 }
 
 /** The layer choice on the image's colours (see [UniformPlanner.select]). */

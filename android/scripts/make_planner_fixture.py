@@ -5,8 +5,9 @@ Run from the repository root with the desktop planner's environment:
     python android/scripts/make_planner_fixture.py
 
 It records the desktop planner's answers for small cases: colour conversions, single paint
-layers, the guided filter, region cleanup, and a whole one-weight-per-layer plan of the synthetic
-landscape (with the k-means colours, so the phone code can start from the same clusters).
+layers, the guided filter, region cleanup, and whole plans of the synthetic landscape, one weight
+per layer and holistic (a tree of layers), with the k-means colours so the phone code can start from
+the same clusters.
 """
 
 import json
@@ -21,7 +22,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
 from core_paints import CORE_NAMES, core_paints  # noqa: E402
 from images import landscape  # noqa: E402
-from paint_by_numbers import color, km, paints as paintdb, plan, uniform  # noqa: E402
+from paint_by_numbers import color, km, paints as paintdb, plan, tree, uniform  # noqa: E402
 from paint_by_numbers.palette import cluster_colors  # noqa: E402
 
 OUT = ROOT / "android/app/src/test/resources/planner_fixture.json"
@@ -105,9 +106,47 @@ def main():
         "mean_error": sol.mean_error,
         "mean_error_from_colors": sol.mean_error_nearest,
     }  # fmt: skip
+
+    # region cleanup in a tree: canvas, layer 1 inside it, layers 2 and 3 inside layer 1, layer 4 inside 3
+    h, w = 24, 20
+    parents = [-1, 0, 0, 2]
+    node = np.zeros((h, w), int)
+    node[2:22, 2:18] = 1
+    node[4:12, 4:16] = 2
+    node[13:21, 3:17] = 3
+    node[15:19, 6:14] = 4
+    noise = rng.random((h, w))
+    node[noise < 0.06] = 0
+    node[(noise > 0.94) & (node >= 1)] = 2
+    node[3, 3:12] = 3
+    fx["clean_tree"] = {"w": w, "h": h, "parents": parents, "min_area": 6, "keep_long": 5, "node": node.ravel().tolist(),
+                        "out": tree.clean_tree(node.copy(), parents, 6, 5).ravel().tolist()}  # fmt: skip
+
+    tconfig = tree.TreeConfig(layers=6, n_colors=16, beam=2, improve_passes=1, smooth=0.05, min_region=0.003, keep_long=0.1)
+    centers, labels = cluster_colors(target, tconfig.n_colors, tconfig.seed)
+    log = []
+    tsel = tree.select_tree_stack(target, bg.linear, paints, tconfig, log.append)
+    nodes = tsel.nodes.tolist()
+    tsol = tree.solve_tree(target, bg.linear, tsel, tconfig)
+    fx["tree"] = {
+        "config": {"layers": tconfig.layers, "n_colors": tconfig.n_colors, "beam": tconfig.beam, "improve_passes": tconfig.improve_passes,
+                   "smooth": tconfig.smooth, "min_region": tconfig.min_region, "keep_long": tconfig.keep_long},
+        "centers": centers.tolist(),
+        "labels": labels.tolist(),
+        "baseline": tsel.baseline_error,
+        "score": tsel.score,
+        "log": log,
+        "rounds": [{k: r[k] for k in ("paint", "coats", "position", "parent", "rms_error")} for r in tsel.rounds],
+        "stack": [{"paint": p.name, "coats": wt, "parent": q} for p, wt, q in zip(tsel.stack, tsel.weights, tsel.parents)],
+        "nodes": nodes,
+        "regions": [bits(r) for r in (tsol.t > 0)[:, 0]],
+        "mean_error": tsol.mean_error,
+        "mean_error_from_colors": tsol.mean_error_nearest,
+    }  # fmt: skip
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(fx) + "\n")
     print(f"wrote {OUT.relative_to(ROOT)}: stack {[(s['paint'], s['coats']) for s in fx['plan']['stack']]}, mean ΔE {sol.mean_error:.3f}")
+    print(f"tree: {[(s['paint'], s['coats'], s['parent']) for s in fx['tree']['stack']]}, mean ΔE {tsol.mean_error:.3f}")
 
 
 if __name__ == "__main__":

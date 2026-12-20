@@ -2,7 +2,7 @@
 
     python -m paint_by_numbers.cli input.jpg --out out/ \\
         --background "#7A6A58" --size 256 \\
-        [--layers N | --max-layers N] [--min-gain 0.5] \\
+        [--layers N [--holistic] | --max-layers N] [--min-gain 0.5] \\
         [--paints "Titanium White,Ultramarine Blue,..."] \\
         [--background-paint NAME | --background-image PATH]
 
@@ -31,10 +31,12 @@ from .plan import (
     load_image,
     swatch_colors,
     plan,
+    plan_tree,
     plan_uniform,
     write_outputs,
 )
 from .solve import SolveConfig
+from .tree import TreeConfig
 from .uniform import UniformConfig
 
 
@@ -105,7 +107,14 @@ def build_parser() -> argparse.ArgumentParser:
                       help="how strongly thickness regions are kept in one piece rather than speckled; "
                            "0 is off (default %(default)s)")
 
-    one = ap.add_argument_group("regions, with --layers")
+    one = ap.add_argument_group("with --layers")
+    one.add_argument("--holistic", action="store_true",
+                     help="build the painting up like a pyramid: each layer lies inside an earlier one (or on the "
+                          "canvas), and the plan is judged at every stage, so it looks like a rougher version of the "
+                          "image all the way through rather than a patchwork until the last layers")
+    one.add_argument("--stage-weight", type=float, default=TreeConfig.stage_weight,
+                     help="with --holistic: how much looking right at every stage counts against the finished "
+                          "colour (default %(default)s; 0 judges only the finished painting)")
     one.add_argument("--region-smoothing", type=float, default=100 * UniformConfig.smooth, metavar="PERCENT",
                      help="how far regions are smoothed, as a percent of the image's long side; they still "
                           "follow the image's edges. 0 is off (default %(default)g)")
@@ -137,6 +146,10 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("--layers must be at least 1")
         if args.layers is not None and args.max_layers is not None:
             raise ValueError("use --layers or --max-layers, not both")
+        if args.holistic and args.layers is None:
+            raise ValueError("--holistic needs --layers")
+        if args.stage_weight < 0:
+            raise ValueError("--stage-weight must not be negative")
         if args.region_smoothing < 0 or args.min_region < 0:
             raise ValueError("--region-smoothing and --min-region must not be negative")
         if args.max_paints is not None and args.max_paints < 1:
@@ -180,7 +193,13 @@ def main(argv: list[str] | None = None) -> int:
     say(f"{args.input.name}: {image.shape[2]}x{image.shape[1]} px, background {background.description}, "
         f"{len(available)} paints{left_out}")  # fmt: skip
 
-    if args.layers is not None:
+    if args.layers is not None and args.holistic:
+        tree_config = TreeConfig(
+            layers=args.layers, weights=tuple(lv for lv in levels if lv > 0), max_paints=args.max_paints,
+            stage_weight=args.stage_weight, smooth=args.region_smoothing / 100, min_region=args.min_region / 100,
+        )  # fmt: skip
+        result = plan_tree(image, available, background, tree_config, progress=say)
+    elif args.layers is not None:
         uniform_config = UniformConfig(
             layers=args.layers, weights=tuple(lv for lv in levels if lv > 0), max_paints=args.max_paints,
             smooth=args.region_smoothing / 100, min_region=args.min_region / 100,
@@ -201,9 +220,12 @@ def main(argv: list[str] | None = None) -> int:
         regions = layer_thicknesses(sol.t_snapped[i - 1, 0], result.solve_config.levels)
         n = len(regions)
         blocks = swatch_blocks(swatch_colors(p, [c for c, _ in regions])) + "  " if color_blocks else ""
-        if result.uniform_config is not None and n == 1:
+        if result.one_weight and n == 1:
             coats, mask = regions[0]
             detail = f"{level_instructions(coats)}, {mask.float().mean().item():.0%} of the image"
+            if result.tree_config is not None:
+                q = result.selection.parents[i - 1]
+                detail += ", on the canvas" if q < 0 else f", inside layer {q + 1}"
         else:
             detail = f"{n} thickness{'es' if n != 1 else ''}"
         print(f"  {i:2d}  {blocks}{p.name}  [{p.transparency}]  {detail}" + ("  (approximate color data)" if p.approximate else ""))
@@ -212,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"note: {', '.join(rough)} {'has' if len(rough) == 1 else 'have'} no swatch photo to fit to, so "
               "{} color comes only from the opacity rating and may be well off, most of all as a thin glaze.".format("its" if len(rough) == 1 else "their"))
     print(f"color error (ΔE): mean {sol.mean_error:.2f}, max {sol.max_error:.1f}"
-          + (f"  (before quantizing: mean {sol.mean_error_continuous:.2f})" if result.uniform_config is None else ""))  # fmt: skip
+          + (f"  (before quantizing: mean {sol.mean_error_continuous:.2f})" if not result.one_weight else ""))  # fmt: skip
     print(f"wrote layer maps, overview.png, preview.png, error.png, recipe.json"
           + {"thickness": ", thickness/ and thickness_overview.png", "passes": ", passes/ and passes_overview.png",
              "both": ", thickness/, passes/ and their overviews", "none": ""}[args.breakdown]

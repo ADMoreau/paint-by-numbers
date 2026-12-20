@@ -33,6 +33,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -564,6 +566,7 @@ fun PaintScreen(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 if (plan != null && layer != null && showLayers) {
+                    project.planName?.let { Text(it, color = Color(0xFFBDBDBD), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { if (layerIndex > 0) { layerIndex--; thickness = null; onLayer(layerIndex) } }, enabled = layerIndex > 0) { Text("◀") }
                         Box(Modifier.size(18.dp).clip(CircleShape).background(Color(android.graphics.Color.parseColor(layer.fullStrengthHex))))

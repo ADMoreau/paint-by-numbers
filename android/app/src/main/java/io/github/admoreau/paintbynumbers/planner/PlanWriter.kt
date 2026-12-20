@@ -63,7 +63,7 @@ object PhonePlanner {
         image: Bitmap,
         paints: List<Paint>,
         backgroundHex: String,
-        config: UniformConfig,
+        config: PlanSettings,
         parent: File,
         size: Int = 512,
         progress: (String) -> Unit = {},
@@ -74,7 +74,11 @@ object PhonePlanner {
         val h = small.height
         val px = IntArray(w * h).also { small.getPixels(it, 0, w, 0, 0, w, h) }
         val bg = parseHex(backgroundHex).let { (r, g, b) -> DoubleArray(Bands.N).also { ColorMath.srgbToWorking(r / 255.0, g / 255.0, b / 255.0, it) } }
-        val plan = UniformPlanner(paints, bg, config, progress, cancelled).plan(Target.fromArgb(w, h, px))
+        val target = Target.fromArgb(w, h, px)
+        val plan = when (config) {
+            is UniformConfig -> UniformPlanner(paints, bg, config, progress, cancelled).plan(target)
+            is TreeConfig -> TreePlanner(paints, bg, config, progress, cancelled).plan(target)
+        }
         val dir = File(parent, "plan_${System.currentTimeMillis()}")
         try {
             write(plan, dir, image, backgroundHex, config)
@@ -120,7 +124,7 @@ object PhonePlanner {
         return pieces.joinToString(" + ")
     }
 
-    private fun write(plan: UniformPlan, dir: File, source: Bitmap, backgroundHex: String, config: UniformConfig) {
+    private fun write(plan: UniformPlan, dir: File, source: Bitmap, backgroundHex: String, config: PlanSettings) {
         dir.mkdirs()
         val w = plan.w
         val h = plan.h
@@ -173,7 +177,8 @@ object PhonePlanner {
                     .put("coats_by_area", JSONObject().put(key, Math.round(area * 1e4) / 1e4))
                     .put("swatch", swatch)
                     .put("coats", layer.coats)
-                    .put("how", howToPaint(layer.coats)),
+                    .put("how", howToPaint(layer.coats))
+                    .apply { plan.parents?.let { put("parent", it[i] + 1) } }, // the layer this one lies inside; 0: the canvas
             )
         }
         val preview = IntArray(np) { argb(plan.preview, n * it) }
@@ -186,7 +191,15 @@ object PhonePlanner {
             levels.put(JSONObject().put("coats", lv).put("pixel_value", Math.rint(lv / tMax * 255).toInt()).put("how", howToPaint(lv)))
         }
         val rounds = JSONArray()
-        for (rd in plan.rounds) rounds.put(JSONObject().put("paint", rd.paint).put("coats", rd.coats).put("position", rd.position).put("rms_error", Math.round(rd.rmsError * 1000) / 1000.0))
+        for (rd in plan.rounds) rounds.put(JSONObject().put("paint", rd.paint).put("coats", rd.coats).put("position", rd.position).put("rms_error", Math.round(rd.rmsError * 1000) / 1000.0)
+            .apply { rd.parent?.let { put("parent", it) } })
+        val common = JSONObject().put("layers", config.layers).put("weights", JSONArray(weights)).put("n_colors", config.nColors).put("paint_cost", config.paintCost)
+            .put("smooth", config.smooth).put("edge", config.edge).put("min_region", config.minRegion)
+        val settings = when (config) {
+            is UniformConfig -> JSONObject().put("mode", "one weight per layer").put("planned_on", "phone").put("uniform", common)
+            is TreeConfig -> JSONObject().put("mode", "tree").put("planned_on", "phone").put("tree", common.put("stage_weight", config.stageWeight)
+                .put("area_power", config.areaPower).put("beam", config.beam).put("min_gain", config.minGain).put("keep_long", config.keepLong))
+        }
         val recipe = JSONObject()
             .put("image", JSONObject().put("width", w).put("height", h))
             .put("background", JSONObject().put("kind", "color").put("value", backgroundHex.lowercase()).put("srgb_hex", hex(argb(bg)))
@@ -196,9 +209,7 @@ object PhonePlanner {
             .put("error", JSONObject().put("mean", Math.round(plan.meanError * 1000) / 1000.0).put("max", Math.round(plan.maxError * 1000) / 1000.0).put("metric", "CIE76 ΔE"))
             .put("selection", JSONObject().put("colors_clustered", plan.clusterCount).put("rms_error_background_only", Math.round(plan.baselineError * 1000) / 1000.0)
                 .put("rounds", rounds).put("paints_used", JSONArray(plan.layers.map { it.paint.name }.toSortedSet().toList())))
-            .put("settings", JSONObject().put("mode", "one weight per layer").put("planned_on", "phone").put("uniform", JSONObject()
-                .put("layers", config.layers).put("weights", JSONArray(weights)).put("n_colors", config.nColors).put("paint_cost", config.paintCost)
-                .put("smooth", config.smooth).put("edge", config.edge).put("min_region", config.minRegion)))
+            .put("settings", settings)
             .put("notes", JSONArray())
         File(dir, "recipe.json").writeText(recipe.toString(2))
         File(dir, "package.json").writeText(JSONObject().put("format", "paint-by-numbers project").put("version", 1).put("target_file", "target.png").toString(2))

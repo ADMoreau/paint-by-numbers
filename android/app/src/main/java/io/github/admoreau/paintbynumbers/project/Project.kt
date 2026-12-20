@@ -77,6 +77,7 @@ data class Project(
     val markerSizeMm: Double = 40.0, // printed side of the square markers
     val imageFile: String? = null,
     val planDir: String? = null, // an imported plan's folder, when painting from a plan
+    val planName: String? = null, // the plan's name to show: its file name when imported, or when it was made on the phone
     val currentLayer: Int = 0,
     val placement: Placement? = null, // on the tracked canvas (X marks)
     val markerPlacement: Placement? = null, // on the tracked canvas (square markers)
@@ -87,6 +88,7 @@ data class Project(
     val planLayers: Int = 14,
     val planSize: Int = 512, // planning resolution, longer side in px
     val planSmoothing: Double = 1.0, // region smoothing, as a share of the standard (UniformConfig.withSmoothing)
+    val planHolistic: Boolean = true, // layers build up like a pyramid (TreePlanner) rather than as patches (UniformPlanner)
     val canvasId: String? = null, // the saved canvas the maps and placements above belong to
 ) {
     /** The X-likeness cutoff in use: the user's setting, or what the scan learned. */
@@ -113,6 +115,7 @@ class ProjectStore(private val context: Context) {
                 markerSizeMm = o.optDouble("marker_size_mm", 40.0),
                 imageFile = o.optString("image_file").ifEmpty { null },
                 planDir = o.optString("plan_dir").ifEmpty { null },
+                planName = o.optString("plan_name").ifEmpty { null },
                 currentLayer = o.optInt("current_layer", 0),
                 placement = readPlacement(o.optJSONObject("placement")),
                 markerPlacement = readPlacement(o.optJSONObject("marker_placement")),
@@ -123,6 +126,7 @@ class ProjectStore(private val context: Context) {
                 planLayers = o.optInt("plan_layers", 14),
                 planSize = o.optInt("plan_size", 512),
                 planSmoothing = o.optDouble("plan_smoothing", 1.0),
+                planHolistic = o.optBoolean("plan_holistic", true),
                 canvasId = o.optString("canvas_id").ifEmpty { null },
             )
         } catch (e: Exception) {
@@ -155,6 +159,7 @@ class ProjectStore(private val context: Context) {
             .put("marker_size_mm", p.markerSizeMm)
             .put("image_file", p.imageFile ?: "")
             .put("plan_dir", p.planDir ?: "")
+            .put("plan_name", p.planName ?: "")
             .put("current_layer", p.currentLayer)
             .put("min_slender", p.minSlender)
             .put("palette", JSONArray(p.palette))
@@ -162,6 +167,7 @@ class ProjectStore(private val context: Context) {
             .put("plan_layers", p.planLayers)
             .put("plan_size", p.planSize)
             .put("plan_smoothing", p.planSmoothing)
+            .put("plan_holistic", p.planHolistic)
             .put("canvas_id", p.canvasId ?: "")
         p.placement?.let { o.put("placement", writePlacement(it)) }
         p.markerPlacement?.let { o.put("marker_placement", writePlacement(it)) }

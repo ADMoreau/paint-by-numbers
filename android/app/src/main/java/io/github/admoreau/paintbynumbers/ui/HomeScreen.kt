@@ -131,7 +131,8 @@ fun HomeScreen(
                 Image(image.asImageBitmap(), contentDescription = "Image to paint", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp))
             }
             if (plan != null) {
-                Text("Plan: ${plan.layers.size} layers" + (plan.groundPaint?.let { " over a ground of $it" } ?: "") + ", ${plan.layers.map { it.paint }.distinct().size} paints.")
+                Text(project.planName ?: "Current plan", style = MaterialTheme.typography.titleMedium)
+                Text("${plan.layers.size} layers" + (plan.groundPaint?.let { " over a ground of $it" } ?: "") + ", ${plan.layers.map { it.paint }.distinct().size} paints.")
             } else if (image == null) {
                 Text("Choose an image, then make a layer plan for it here, or import a plan made by the desktop planner (project.pbn).")
             } else {

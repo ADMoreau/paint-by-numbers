@@ -37,6 +37,7 @@ import io.github.admoreau.paintbynumbers.plan.PlanStore
 import io.github.admoreau.paintbynumbers.planner.Paint
 import io.github.admoreau.paintbynumbers.planner.PaintDb
 import io.github.admoreau.paintbynumbers.planner.PhonePlanner
+import io.github.admoreau.paintbynumbers.planner.TreeConfig
 import io.github.admoreau.paintbynumbers.planner.UniformConfig
 import io.github.admoreau.paintbynumbers.planner.UniformPlanner
 import io.github.admoreau.paintbynumbers.project.AppFolder
@@ -149,14 +150,14 @@ private fun App(store: ProjectStore) {
      * A new image to paint; a replaced plan's or image's files are removed. If it has the same shape
      * as the old one (such as a plan of the same picture), it keeps its place on the canvas.
      */
-    fun newImage(imageFile: String, planDir: String?) {
+    fun newImage(imageFile: String, planDir: String?, planName: String? = null) {
         val old = project
         val from = imageSize
         val to = store.imageSize(imageFile)
         fun keep(pl: Placement?) = if (from == null || to == null) null else pl?.forImage(from.first, from.second, to.first, to.second)
         imageSize = to
         update(project.copy(
-            imageFile = imageFile, planDir = planDir, currentLayer = 0,
+            imageFile = imageFile, planDir = planDir, planName = planName?.takeIf { planDir != null }, currentLayer = 0,
             placement = keep(old.placement), markerPlacement = keep(old.markerPlacement), freePlacement = keep(old.freePlacement),
         ))
         old.planDir?.takeIf { it != planDir }?.let { File(context.filesDir, it).deleteRecursively() }
@@ -172,8 +173,9 @@ private fun App(store: ProjectStore) {
             message = try {
                 val dir = withContext(Dispatchers.IO) { PlanStore.import(context, uri) }
                 val p = withContext(Dispatchers.IO) { PlanStore.load(File(context.filesDir, dir)) }
-                newImage("$dir/${p.targetFile}", dir)
-                "Plan imported: ${p.layers.size} layers."
+                val name = withContext(Dispatchers.IO) { PlanStore.displayName(context, uri) }
+                newImage("$dir/${p.targetFile}", dir, name)
+                "Plan imported: ${name ?: "${p.layers.size} layers"}."
             } catch (e: Exception) {
                 "That file isn't a plan from the desktop planner (project.pbn): ${e.message}"
             }
@@ -202,13 +204,16 @@ private fun App(store: ProjectStore) {
             try {
                 val dir = withContext(Dispatchers.Default) {
                     PhonePlanner.run(
-                        source, PaintDb.select(paints, p.palette), p.backgroundHex, UniformConfig(layers = p.planLayers).withSmoothing(p.planSmoothing), context.filesDir, p.planSize,
+                        source, PaintDb.select(paints, p.palette), p.backgroundHex,
+                        if (p.planHolistic) TreeConfig(layers = p.planLayers).withSmoothing(p.planSmoothing) else UniformConfig(layers = p.planLayers).withSmoothing(p.planSmoothing),
+                        context.filesDir, p.planSize,
                         progress = { msg -> scope.launch { planning.log = planning.log + msg } },
                         cancelled = { planning.cancel },
                     )
                 }
                 val loaded = withContext(Dispatchers.IO) { PlanStore.load(dir) }
-                newImage("${dir.name}/${loaded.targetFile}", dir.name)
+                val made = java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.getDefault()).format(java.util.Date())
+                newImage("${dir.name}/${loaded.targetFile}", dir.name, "Made on the phone, $made (${loaded.layers.size} layers)")
                 message = "Plan made: ${loaded.layers.size} layers, ${loaded.layers.map { it.paint }.distinct().size} paints."
                 screen = Screen.LAYERS
             } catch (e: UniformPlanner.Cancelled) {
@@ -256,7 +261,7 @@ private fun App(store: ProjectStore) {
         Screen.LAYERS -> {
             val p = plan
             if (p != null && p.layers.isNotEmpty()) {
-                LayersScreen(p, project.currentLayer, onLayer = { update(project.copy(currentLayer = it)) }, onBack = { screen = Screen.HOME })
+                LayersScreen(p, project.planName, project.currentLayer, onLayer = { update(project.copy(currentLayer = it)) }, onBack = { screen = Screen.HOME })
             } else if (planLoaded) {
                 LaunchedEffect(Unit) {
                     if (project.planDir != null) message = "Couldn't read the plan's files; import it again."

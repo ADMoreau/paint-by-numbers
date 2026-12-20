@@ -46,6 +46,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import io.github.admoreau.paintbynumbers.planner.Paint
+import io.github.admoreau.paintbynumbers.planner.TreeConfig
 import io.github.admoreau.paintbynumbers.planner.slugify
 import io.github.admoreau.paintbynumbers.project.Project
 import kotlinx.coroutines.delay
@@ -88,7 +89,7 @@ fun PlanScreen(
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text("%d s".format((now - planning.startedAt) / 1000))
             for (line in planning.log.takeLast(4)) Text(line, style = MaterialTheme.typography.bodySmall)
-            Text("Keep the app open: this takes about a minute.", style = MaterialTheme.typography.bodySmall)
+            Text("Keep the app open: this takes a minute or more.", style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { planning.cancel = true }) { Text("Cancel") }
         }
         return
@@ -108,10 +109,27 @@ fun PlanScreen(
         }
         planning.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Text(
-            "The plan is a stack of layers. Each layer is one paint at one strength (such as 1/4 coat: 1 part paint to 3 parts Gloss Medium) over one area. " +
-                "Light washes go down first and stronger coats build up the image on top.",
+            "The plan is a stack of layers. Each layer is one paint at one strength (such as 1/4 coat: 1 part paint to 3 parts Gloss Medium) over one area.",
             style = MaterialTheme.typography.bodySmall,
         )
+
+        PlanCard("How the layers build up") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = project.planHolistic, onClick = { onChange(project.copy(planHolistic = true)) }, label = { Text("Holistic") })
+                FilterChip(
+                    selected = !project.planHolistic,
+                    onClick = { onChange(project.copy(planHolistic = false, planLayers = project.planLayers.coerceAtMost(MAX_PATCH_LAYERS))) },
+                    label = { Text("Patches") },
+                )
+            }
+            Text(
+                if (project.planHolistic) "Like a pyramid: broad areas are blocked in first, and each later layer goes only inside an earlier one, " +
+                    "so the painting looks like a rougher version of the image at every stage."
+                else "Each layer can cover any areas, so the painting is a patchwork that only comes together in the last layers. " +
+                    "Can match the colours a little more closely.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
 
         PlanCard("Canvas colour") {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -142,12 +160,13 @@ fun PlanScreen(
             Text("The colour of the canvas before you start (a toned ground, or white).", style = MaterialTheme.typography.bodySmall)
         }
 
+        val maxLayers = if (project.planHolistic) TreeConfig.MAX_LAYERS else MAX_PATCH_LAYERS
         PlanCard("Layers: ${project.planLayers}") {
             Slider(
                 value = project.planLayers.toFloat(),
                 onValueChange = { onChange(project.copy(planLayers = it.roundToInt())) },
-                valueRange = MIN_LAYERS.toFloat()..MAX_LAYERS.toFloat(),
-                steps = MAX_LAYERS - MIN_LAYERS - 1,
+                valueRange = MIN_LAYERS.toFloat()..maxLayers.toFloat(),
+                steps = maxLayers - MIN_LAYERS - 1,
             )
             Text("More layers match the image more closely but take longer to paint. Fewer are used if more wouldn't help.", style = MaterialTheme.typography.bodySmall)
         }
@@ -226,7 +245,7 @@ private fun masstoneHex(p: Paint): String {
 }
 
 private const val MIN_LAYERS = 4
-private const val MAX_LAYERS = 25
+private const val MAX_PATCH_LAYERS = 25
 
 /** "standard", "off" or a percentage of the standard smoothing. */
 private fun smoothingLabel(level: Double): String = when {

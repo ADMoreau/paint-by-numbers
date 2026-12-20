@@ -27,6 +27,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -71,7 +72,7 @@ private class LayerPicture(val base: ImageBitmap?, val baseColor: Color?, val di
  * what to mix, and how the painting looks after it. For looking the plan over before painting.
  */
 @Composable
-fun LayersScreen(plan: Plan, startLayer: Int, onLayer: (Int) -> Unit, onBack: () -> Unit) {
+fun LayersScreen(plan: Plan, name: String?, startLayer: Int, onLayer: (Int) -> Unit, onBack: () -> Unit) {
     var index by remember { mutableIntStateOf(startLayer.coerceIn(0, plan.layers.size - 1)) }
     var view by remember { mutableStateOf(LayerView.WHERE) }
     var thickness by remember(index) { mutableStateOf<PlanThickness?>(null) }
@@ -118,7 +119,10 @@ fun LayersScreen(plan: Plan, startLayer: Int, onLayer: (Int) -> Unit, onBack: ()
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("◀ Back") }
-            Text("Layers", style = MaterialTheme.typography.titleLarge)
+            Column {
+                Text("Layers", style = MaterialTheme.typography.titleLarge)
+                if (name != null) Text(name, style = MaterialTheme.typography.bodySmall, color = Color.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         Box(
             Modifier.weight(1f).fillMaxWidth().clip(androidx.compose.ui.graphics.RectangleShape)
@@ -165,6 +169,10 @@ fun LayersScreen(plan: Plan, startLayer: Int, onLayer: (Int) -> Unit, onBack: ()
                 when {
                     t != null -> "${t.label}: ${t.how}. Covers %.0f%% of the canvas.".format(100 * t.area)
                     else -> "${layer.thicknesses.size} thicknesses, %.0f%% of the canvas. Pick one to see where it goes.".format(100 * layer.thicknesses.sumOf { it.area })
+                } + when (layer.parent) {
+                    null -> ""
+                    0 -> " On the bare canvas."
+                    else -> " Only inside layer ${layer.parent} (${plan.layers.getOrNull(layer.parent - 1)?.paint ?: "?"})."
                 } + (if (index == 0 && plan.groundPaint != null) " Paint a ground coat of ${plan.groundPaint} first." else ""),
                 style = MaterialTheme.typography.bodyMedium,
             )

@@ -30,6 +30,7 @@ data class PlanLayer(
     val swatchFile: String?,
     val thicknesses: List<PlanThickness>,
     val approximate: Boolean = false, // the paint's colour data is only its opacity rating
+    val parent: Int? = null, // holistic plans: the layer number this one lies inside, 0 for the bare canvas
 )
 
 /** A plan made by the desktop planner and imported from its project.pbn. */
@@ -59,6 +60,13 @@ fun coatsLabel(c: Double): String {
 object PlanStore {
     private val SAFE_NAME = Regex("^[A-Za-z0-9_\\-.]+(/[A-Za-z0-9_\\-.]+)*$")
     private const val MAX_TOTAL = 300L * 1024 * 1024
+
+    /** A picked file's name without its extension (such as "print2_finest" for print2_finest.pbn), if the phone gives one. */
+    fun displayName(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()?.substringBeforeLast('.')?.trim()?.ifEmpty { null }
 
     /** Unpacks a project.pbn into a fresh folder in private storage; returns the folder's name. */
     fun import(context: Context, uri: Uri): String {
@@ -147,6 +155,7 @@ object PlanStore {
                 swatchFile = l.optString("swatch_file").ifEmpty { null },
                 thicknesses = thick,
                 approximate = l.optBoolean("approximate", false),
+                parent = if (l.has("parent")) l.getInt("parent") else null,
             )
         }
         return Plan(

@@ -131,6 +131,24 @@ On a 12-paint test portrait, the default plan (256 px) had 40 thickness regions 
 
 The example above took about 2 minutes on an 8-thread laptop CPU. Restricting `--paints` to a few makes it faster. Run time grows with image size, layer count and paint count; there is no time limit.
 
+### Holistic layers (a pyramid)
+
+With `--layers N --holistic` the layers build up the way a painting usually does: a broad block-in first, then smaller and smaller areas inside it. The layers form a tree. Each layer lies inside an earlier layer (its parent), or on the bare canvas, and layers with the same parent don't overlap. So each pixel gets exactly the layers on one path through the tree. The recipe gives each layer's `parent` (0 for the canvas), and the summary says "inside layer 3" or "on the canvas".
+
+```
+paint-by-numbers input.jpg --out out/ --layers 25 --holistic --size 768
+```
+
+The plan is judged at every stage, not only when it is finished. A pixel's cost is its final error, plus a small charge per coat, plus `--stage-weight` (default 0.6) times its average error over all the stages of the painting. So the half-finished painting already looks like a rougher version of the picture, instead of a patchwork that only comes together at the end.
+
+How it works:
+
+1. **Choosing the layers.** This runs on 128 representative colors, each counted by how many pixels it covers. Each round, every paint at every weight is tried in every place in the tree: as a new layer inside any layer or the canvas (painted right after its parent, or last), or slipped in between a layer and all of its children. For a given tree, each color simply takes its cheapest node. A new layer only changes the colors in its own subtree, so trying all of these is quick. The best 4 trees are kept each round (a beam search). After the last layer, each layer is tried with every other paint and weight.
+2. **Drawing the regions.** Every pixel gets a cost for every node. Each cost map is smoothed with the same edge-following filter, and the pixel takes its cheapest node.
+3. **Cleaning up.** For each layer, deepest first, patches smaller than `--min-region` go back to the parent, and small holes of bare parent are filled. Thin strokes at least 2% of the long side are kept, so drawn lines survive.
+
+N layers give at most N + 1 different final colors (one per node), so a holistic plan needs more layers than a patch plan to match as closely. On the 12-paint test print on black at 768 px, 25 holistic layers gave 2.98 ΔE in 1,435 patches. The patch planner gave 2.53 ΔE, but in 3,974 patches. The holistic plan was much closer at every stage: at a quarter of the way through, 10.0 ΔE against 29. Results level off at about 50 layers.
+
 ## Outputs
 
 | File | What it is |
@@ -320,9 +338,9 @@ On the paint screen:
 
 ### Planning on the phone
 
-Pick an image, tap **Make a plan**, tick the paints you own, set the canvas colour and the number of layers, and tap **Make plan**. It runs the same one-weight-per-layer planner as `--layers` (each layer one paint at one strength over one area), ported to Kotlin in `android/app/src/main/java/.../planner/`. **Fine** plans at 512 px, **Quick** at 256. The plan is saved like an imported one, so everything on the paint screen works the same.
+Pick an image, tap **Make a plan**, tick the paints you own, set the canvas colour and the number of layers, and tap **Make plan**. **Holistic** (the default) runs the same planner as `--layers N --holistic`, with up to 50 layers; **Patches** runs the one-weight-per-layer planner of `--layers`, with up to 25. Both are ported to Kotlin in `android/app/src/main/java/.../planner/`. For holistic plans, the Layers screen says which layer each one goes inside. **Finest** plans at 768 px, **Fine** at 512, **Quick** at 256. The plan is saved like an imported one, so everything on the paint screen works the same.
 
-The port is checked against the desktop planner. `android/scripts/make_planner_fixture.py` records the desktop's answers on a small image (colours, paint layers, the guided filter, region cleanup and a whole plan). The JVM tests (`./gradlew testDebugUnitTest`) check the phone code gives the same layers, the same colour assignment and the same regions, pixel for pixel. The k-means step is not bit-identical to scikit-learn's, so a plan of the same image can differ slightly. On the 13-paint test painting at 512 px with 14 layers, the phone code gives 2.90 ΔE, the same as the desktop.
+The port is checked against the desktop planner. `android/scripts/make_planner_fixture.py` records the desktop's answers on a small image (colours, paint layers, the guided filter, region cleanup, and a whole plan of each kind). The JVM tests (`./gradlew testDebugUnitTest`) check the phone code gives the same layers, the same colour assignment and the same regions, pixel for pixel. The k-means step is not bit-identical to scikit-learn's, so a plan of the same image can differ slightly. On the 13-paint test painting at 512 px with 14 layers, the phone code gives 2.90 ΔE, the same as the desktop.
 
 Not ported yet: background images or a ground paint (the canvas colour is a flat colour) and swatch cards. A limit on the number of different paints (`--max-paints`) is in the Kotlin planner but not on the screen yet.
 

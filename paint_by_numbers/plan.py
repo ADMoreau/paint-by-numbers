@@ -34,6 +34,7 @@ from . import color, km
 from .paints import Paint
 from .palette import PaletteConfig, Selection, select_stack
 from .solve import Solution, SolveConfig, solve
+from .tree import TreeConfig, select_tree_stack, solve_tree
 from .uniform import UniformConfig, select_uniform_stack, solve_uniform
 
 __all__ = [
@@ -137,6 +138,12 @@ class PlanResult:
     solve_config: SolveConfig
     palette_config: PaletteConfig
     uniform_config: UniformConfig | None = None  # set when every layer has one weight (plan_uniform)
+    tree_config: TreeConfig | None = None  # set for a tree of layers (plan_tree); every layer has one weight
+
+    @property
+    def one_weight(self) -> bool:
+        """Every layer is one paint at one weight (plan_uniform or plan_tree)."""
+        return self.uniform_config is not None or self.tree_config is not None
 
 
 def plan(
@@ -187,6 +194,27 @@ def plan_uniform(
     solve_config = SolveConfig(t_max=max(weights), levels=(0.0, *weights), steps=0, refine_sweeps=0)
     palette_config = PaletteConfig(n_colors=config.n_colors, max_layers=config.layers, max_paints=config.max_paints, seed=config.seed)
     return PlanResult(image_srgb, target, background, selection, solution, solve_config, palette_config, config)
+
+
+def plan_tree(
+    image_srgb: torch.Tensor,
+    paints: Sequence[Paint],
+    background: Background,
+    config: TreeConfig = TreeConfig(),
+    progress: Callable[[str], None] | None = None,
+) -> PlanResult:
+    """Plan up to ``config.layers`` layers as a tree that builds up like a pyramid (see tree.py)."""
+    target = color.srgb_to_lab(image_srgb.float(), dim=0)
+    if background.linear.ndim > 1 and background.linear.shape[1:] != target.shape[1:]:
+        raise ValueError(f"background image is {tuple(background.linear.shape[1:])}, image is {tuple(target.shape[1:])}")
+    selection = select_tree_stack(target, background.linear, paints, config, progress)
+    if progress:
+        progress(f"regions for {len(selection.stack)} layers at {target.shape[2]}x{target.shape[1]}")
+    solution = solve_tree(target, background.linear, selection, config, progress)
+    weights = tuple(sorted({float(w) for w in config.weights}))
+    solve_config = SolveConfig(t_max=max(weights), levels=(0.0, *weights), steps=0, refine_sweeps=0)
+    palette_config = PaletteConfig(n_colors=config.n_colors, max_layers=config.layers, max_paints=config.max_paints, seed=config.seed)
+    return PlanResult(image_srgb, target, background, selection, solution, solve_config, palette_config, tree_config=config)
 
 
 # ---------------------------------------------------------------- outputs
@@ -540,8 +568,10 @@ def write_outputs(
             "coverage": round((t > 0).sum().item() / pixels, 4), "coats_by_area": usage,
             "swatch": _swatch_entry(colors),
         }  # fmt: skip
-        if result.uniform_config is not None and used:
+        if result.one_weight and used:
             entry["coats"], entry["how"] = used[0], level_instructions(used[0])
+        if result.tree_config is not None:
+            entry["parent"] = result.selection.parents[i - 1] + 1  # the layer this one lies inside; 0: the canvas
 
         if breakdown in ("thickness", "both"):
             before_img = _to_pil(km.render_stack(bg_linear, K[: i - 1], S[: i - 1], t_all[: i - 1]))
@@ -653,6 +683,8 @@ def write_outputs(
         "settings": (
             {"mode": "one weight per layer", "uniform": asdict(result.uniform_config)}
             if result.uniform_config is not None
+            else {"mode": "tree", "tree": asdict(result.tree_config)}
+            if result.tree_config is not None
             else {"solve": asdict(cfg), "palette": asdict(result.palette_config)}
         ),
         "notes": notes,
